@@ -6,8 +6,8 @@
     A periodic M-mode timer interrupt from hart 0's mtimecmp, at the
     platform's MMODE_MTIMECMP (two 32-bit words, low half first), against
     the platform's time counter (krnReadTime()): the scheduler heartbeat
-    (the quantum is counted down from VERTB by rom/exec/intserver_vblank.c
-    until a timer.device claims the timer, which this image has none of).
+    (the quantum is counted down from VERTB by rom/exec/intserver_vblank.c;
+    rom/timer's timer.device, where linked, keeps its time from it too).
     Adapted from the core of arch/riscv64-sbi/kernel/kernel_timer.c: no
     SBI, SMP, load accounting or platform timer for timer.device.
 */

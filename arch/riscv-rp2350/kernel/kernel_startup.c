@@ -9,10 +9,11 @@
     banner, moves clk_sys to PLL_SYS at 150 MHz (cpuclock.c), brings up
     the board's PSRAM if it has one (psram_init.c), builds the memory
     headers over the SRAM after the image and over the PSRAM, and brings
-    exec up from the romtags in the image (kernel, exec, task, utility).
-    Self-tests named on the command line (psram_test.c, atomic_test.c,
-    irq_test.c, kernel_tests.c) then run and the boot prints their
-    verdict; either way it halts.
+    exec up from the romtags in the image. With "econsole" on the
+    command line, dos.library then boots to a Shell on the emergency
+    console (ECON:). Without it, the boot runs the self-tests named on
+    the command line (psram_test.c, atomic_test.c, irq_test.c,
+    kernel_tests.c), prints their verdict if any ran, and halts.
 
     Adapted from arch/riscv-virt/kernel/kernel_startup.c: no device
     tree (the command line is built in) and no exit device.
@@ -59,12 +60,13 @@ extern char __boot_stack[], __boot_stack_end[];
 
 /*
  * The command line is built in (no loader, no device tree): the make
- * variable RP2350_CMDLINE sets it. exec's module init log (DINITCODE,
+ * variable RP2350_CMDLINE sets it. The default boots to a Shell on the
+ * emergency console ("econsole"). exec's module init log (DINITCODE,
  * DINITRESIDENT) prints only with sysdebug= in KRN_CmdLine
  * (rom/exec/prepareexecbase.c).
  */
 #ifndef RP2350_CMDLINE
-#define RP2350_CMDLINE "sysdebug=InitCode,InitResident"
+#define RP2350_CMDLINE "econsole sysdebug=InitCode,InitResident"
 #endif
 static const char cmdLine[] = RP2350_CMDLINE;
 
@@ -290,6 +292,40 @@ static struct TagItem *krnPrepareBootTags(const char *cmdline)
     return BootTags;
 }
 
+/*
+ * Takes the resident called name out of SysBase->ResModules, so that
+ * InitCode() doesn't start it. The list is an array of resident
+ * pointers ending in NULL; an entry with RESLIST_NEXT set links to the
+ * next array (rom/exec/initcode.c). The entries after the one removed,
+ * up to that array's NULL or link, move down one place.
+ */
+static void krnDropResident(const char *name)
+{
+    struct Resident *res = FindResident(name);
+    IPTR *list = SysBase->ResModules;
+
+    if (!res || !list)
+        return;
+    while (*list)
+    {
+        if (*list & RESLIST_NEXT)
+        {
+            list = (IPTR *)(*list & ~RESLIST_NEXT);
+            continue;
+        }
+        if (*list == (IPTR)res)
+        {
+            do
+            {
+                list[0] = list[1];
+                list++;
+            } while (list[-1] && !(list[-1] & RESLIST_NEXT));
+            return;
+        }
+        list++;
+    }
+}
+
 void __attribute__((noreturn)) kernel_cstart(void)
 {
     const char *cmdline = cmdLine;
@@ -442,6 +478,12 @@ void __attribute__((noreturn)) kernel_cstart(void)
         krnUartPutHex((IPTR)SysBase);
         krnUartPutStr("\n");
 
+        /* The rate the VBlank chain is raised at. timer.device reads it
+           for its EClock and derives VBlankTime from it; left at 0,
+           timer.device takes 50 Hz, and with the 100 Hz tick
+           (RP2350_TICK_HZ) its time would run twice as fast. */
+        SysBase->VBlankFrequency = RP2350_TICK_HZ;
+
         /* Exec owns a memory list now, so the PSRAM can join it,
            converted like the SRAM header (as esp32p4's external memory) */
         if (psram_mh)
@@ -472,10 +514,18 @@ void __attribute__((noreturn)) kernel_cstart(void)
            (kernel_console.c) */
         krnUartRxInit();
 
+        /* dosboot.resource doesn't return: it starts dos.library, which
+           with "econsole" on the command line runs a Shell on the
+           emergency console (ECON:, the only console in this image).
+           Without "econsole" it is taken out, so InitCode() returns and
+           the boot goes on to the self-tests below. */
+        if (!krnArgMatch(cmdline, "econsole"))
+            krnDropResident("dosboot.resource");
+
         krnUartPutStr("[boot] InitCode(RTF_COLDSTART)\n");
         InitCode(RTF_COLDSTART, 0);
 
-        /* Nothing (like dos.library) takes over the machine, so
+        /* Without dosboot.resource nothing takes over the machine, so
            InitCode returns. */
         krnExecSmokeTest(&fail);
 

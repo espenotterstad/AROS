@@ -32,22 +32,41 @@ CFILES := \
 AFILES := \
         startup
 
-# One static image, no loader or package: everything exec needs to come
-# up, scanned for romtags in place (kernel_startup.c). task.resource
-# opens utility.library at coldstart.
-BSP_RES  := kernel task
-BSP_LIBS := exec utility
+# One static image, no loader or package, scanned for romtags in place
+# (kernel_startup.c): exec and what it needs at coldstart (task.resource
+# opens utility.library), timer.device, dos.library with the modules
+# that boot it, the library loader (LDDemon), the emergency console
+# (ECON:), the Shell with its built-in commands, and RAM:.
+BSP_RES      := kernel task bootloader FileSystem lddemon shell shellcommands
+BSP_LIBS     := exec utility expansion dos
+BSP_DEVS     := timer
+BSP_HANDLERS := econsole ram
 
+# dosboot.resource goes last: its romtag's rt_EndSkip points at its
+# second romtag, which is in .rodata, and the scan goes on from there,
+# so it would not find a module linked after dosboot. A module whose
+# second romtag (addromtag in its .conf) is in .rodata, as ata's and
+# scsi's are, does the same, so the image can hold only one such
+# module, linked last.
 BSP_KOBJS := \
     $(addprefix $(KOBJSDIR)/, $(addsuffix _resource.o, $(BSP_RES))) \
-    $(addprefix $(KOBJSDIR)/, $(addsuffix _library.o, $(BSP_LIBS)))
+    $(addprefix $(KOBJSDIR)/, $(addsuffix _library.o, $(BSP_LIBS))) \
+    $(addprefix $(KOBJSDIR)/, $(addsuffix _device.o, $(BSP_DEVS))) \
+    $(addprefix $(KOBJSDIR)/, $(addsuffix _handler.o, $(BSP_HANDLERS))) \
+    $(KOBJSDIR)/dosboot_resource.o
 
-#MM kernel-rp2350-riscv: kernel-kernel-kobj kernel-exec-kobj kernel-task-kobj kernel-utility-kobj
+#MM kernel-rp2350-riscv: kernel-kernel-kobj kernel-exec-kobj kernel-task-kobj kernel-utility-kobj \
+#MM     kernel-timer-kobj kernel-expansion-kobj kernel-bootloader-kobj kernel-filesystem-kobj \
+#MM     kernel-dos-kobj kernel-dosboot-kobj kernel-lddemon-kobj kernel-econsole-kobj \
+#MM     kernel-shell-kobj kernel-shellcommands-kobj kernel-fs-ram-kobj
 #MM
 kernel-rp2350-riscv: $(OSGENDIR)/boot/core.elf $(OSGENDIR)/boot/core-sram.elf
 		$(Q)$(NOP)
 
-#MM- kernel-rp2350-riscv-quick: kernel-kernel-kobj-quick kernel-exec-kobj-quick kernel-task-kobj-quick kernel-utility-kobj-quick kernel-rp2350-riscv
+#MM- kernel-rp2350-riscv-quick: kernel-kernel-kobj-quick kernel-exec-kobj-quick kernel-task-kobj-quick kernel-utility-kobj-quick \
+#MM     kernel-timer-kobj-quick kernel-expansion-kobj-quick kernel-bootloader-kobj-quick kernel-filesystem-kobj-quick \
+#MM     kernel-dos-kobj-quick kernel-dosboot-kobj-quick kernel-lddemon-kobj-quick kernel-econsole-kobj-quick \
+#MM     kernel-shell-kobj-quick kernel-shellcommands-kobj-quick kernel-fs-ram-kobj-quick kernel-rp2350-riscv
 
 # libriscvatomic after everything that can call it, as the specs place
 # it before libgcc for other links
@@ -99,7 +118,8 @@ USER_CPPFLAGS += $(RP2350_BOARD_CPPFLAGS)
 # (make kernel-rp2350-riscv RP2350_CMDLINE='...'; delete kernel_startup.o
 # first, as make does not see a changed define):
 #   RP2350_BOARD        the board profile (../board/board.mk)
-#   RP2350_CMDLINE      the built-in command line (self-test words)
+#   RP2350_CMDLINE      the built-in command line (econsole for the
+#                       Shell, or self-test words)
 ifneq ($(RP2350_CMDLINE),)
 USER_CPPFLAGS += -DRP2350_CMDLINE="\"$(RP2350_CMDLINE)\""
 endif
